@@ -46,7 +46,20 @@ export interface User {
   createdAt: string;
 }
 
+export interface LoginResponse {
+  message: string;
+  response: { jwt: string; refreshToken: string };
+}
+
 const agent = {
+  // POST /auth/login
+  login: (username: string, password: string) =>
+    axiosInstance.post<LoginResponse>('/auth/login', { username, password }),
+
+  // POST /auth/register
+  register: (username: string, password: string) =>
+    axiosInstance.post<User>('/auth/register', { username, password }),
+
   // GET /auth/me — the logged-in user
   getUser: (jwt: string, rfToken: string, onJwtRefreshed?: (jwt: string) => void) =>
     axiosInstance.get<User>('/auth/me', {
