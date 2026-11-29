@@ -1,16 +1,22 @@
 import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { Spin } from 'antd';
 import agent, { type User } from '@/utils/agent';
+import Dashboard from '@/components/dashboard/dashboard';
 
 export default function Home() {
   return (
-    <div className="flex justify-center p-4 text-center">
-      {/* Reading cookies happens at request time, so it must sit behind Suspense */}
-      <Suspense fallback={<p>Loading...</p>}>
-        <Welcome />
-      </Suspense>
-    </div>
+    // Reading cookies happens at request time, so it must sit behind Suspense
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen w-full items-center justify-center bg-slate-50">
+          <Spin size="large" />
+        </div>
+      }
+    >
+      <Welcome />
+    </Suspense>
   );
 }
 
@@ -39,13 +45,5 @@ async function Welcome() {
     redirect('/logout');
   }
 
-  return (
-    <div>
-      <p>This is the index page</p>
-      <p className="mt-2 font-semibold">Welcome, {user.username}</p>
-      <a href="/logout" className="mt-4 inline-block rounded bg-black px-4 py-2 text-white">
-        Logout
-      </a>
-    </div>
-  );
+  return <Dashboard username={user.username} />;
 }

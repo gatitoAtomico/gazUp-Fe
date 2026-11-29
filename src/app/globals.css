@@ -1,3 +1,7 @@
+/* antd sits between Tailwind's reset (base) and its utilities,
+   so Tailwind classes win over antd defaults when both apply. */
+@layer theme, base, antd, components, utilities;
+
 @import "tailwindcss";
 
 :root {
@@ -12,15 +16,11 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* Dark mode removed for now: the antd theme is light-only, so a dark page
+   background would clash with the light cards. */
 
 body {
-  background: var(--background);
+  background: #f8fafc; /* slate-50, matches the dashboard and auth pages */
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
