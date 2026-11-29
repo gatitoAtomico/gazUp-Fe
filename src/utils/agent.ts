@@ -1,0 +1,59 @@
+import axios, { type AxiosError } from 'axios';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL;
+
+// Extra options we attach to each request so the interceptor can refresh the JWT
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    refreshToken?: string;
+    onJwtRefreshed?: (jwt: string) => void;
+    _retry?: boolean;
+  }
+}
+
+// Exchanges the refresh token for a new JWT (backend: POST /auth/refresh)
+export const refreshToken = async (rfToken: string): Promise<string> => {
+  const res = await axios.post<{ jwtToken: string }>(`${API_URL}/auth/refresh`, {
+    refreshToken: rfToken,
+  });
+  return res.data.jwtToken;
+};
+
+// One shared axios instance. Tokens are passed per request (not stored here),
+// so one user's token can never leak into another user's request.
+const axiosInstance = axios.create({ baseURL: API_URL });
+
+axiosInstance.interceptors.response.use(undefined, async (err: AxiosError) => {
+  const config = err.config;
+
+  // 403 = JWT expired (see backend auth.middleware.ts) → refresh once and retry
+  if (err.response?.status === 403 && config && config.refreshToken && !config._retry) {
+    config._retry = true; // avoid an infinite loop if the retry also fails
+
+    const jwtToken = await refreshToken(config.refreshToken);
+    config.onJwtRefreshed?.(jwtToken); // let the caller save the new JWT
+
+    config.headers.Authorization = `Bearer ${jwtToken}`;
+    return axiosInstance.request(config);
+  }
+
+  return Promise.reject(err);
+});
+
+export interface User {
+  _id: string;
+  username: string;
+  createdAt: string;
+}
+
+const agent = {
+  // GET /auth/me — the logged-in user
+  getUser: (jwt: string, rfToken: string, onJwtRefreshed?: (jwt: string) => void) =>
+    axiosInstance.get<User>('/auth/me', {
+      headers: { Authorization: `Bearer ${jwt}` },
+      refreshToken: rfToken,
+      onJwtRefreshed,
+    }),
+};
+
+export default agent;
