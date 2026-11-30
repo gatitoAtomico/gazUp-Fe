@@ -1,8 +1,10 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
+import { io } from 'socket.io-client';
 import { getCookie, setCookie } from 'cookies-next/client';
-import agent, { type Reading } from '@/utils/agent';
+import agent, { refreshToken, type Reading } from '@/utils/agent';
 
 const TWO_DAYS_IN_SECONDS = 2 * 24 * 60 * 60; // same as the login page
 
@@ -55,17 +57,57 @@ const toCylinders = (readings: Reading[]): Cylinder[] => {
   }));
 };
 
-// Latest level of every device, refreshed every 30 seconds.
+// Latest level of every device: loaded once with GET /devices/readings,
+// then kept up to date live by the server's "reading" socket event.
 export function useCylinders() {
-  const { data, error, isLoading, isValidating, mutate } = useSWR(READINGS_KEY, fetchReadings, {
-    refreshInterval: 30_000,
-  });
+  const { data, error, isLoading, isValidating, mutate } = useSWR(READINGS_KEY, fetchReadings);
+  const [isLive, setIsLive] = useState(false);
+
+  useEffect(() => {
+    const socket = io(process.env.NEXT_PUBLIC_API_URL, {
+      // a function, so every (re)connect sends the newest JWT from the cookie
+      auth: (cb) => cb({ token: getCookie('jwt') }),
+    });
+
+    let firstConnect = true;
+    socket.on('connect', () => {
+      setIsLive(true);
+      // after a reconnect, fetch again in case readings arrived while we were offline
+      if (!firstConnect) mutate();
+      firstConnect = false;
+    });
+    socket.on('disconnect', () => setIsLive(false));
+
+    // The server rejected the JWT (see backend utils/socket.ts)
+    socket.on('connect_error', async (err) => {
+      setIsLive(false);
+      const rfToken = getCookie('rfToken');
+      if (err.message !== 'tokenExpired' || !rfToken) return;
+      try {
+        const newJwt = await refreshToken(rfToken);
+        setCookie('jwt', newJwt, { maxAge: TWO_DAYS_IN_SECONDS });
+        socket.connect(); // try again with the new JWT
+      } catch {
+        // refresh token expired too, the next page load sends the user to login
+      }
+    });
+
+    // A board sent a new reading → put it at the top of the list (no refetch)
+    socket.on('reading', (reading: Reading) => {
+      mutate((prev) => [reading, ...(prev ?? [])].slice(0, 100), { revalidate: false });
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [mutate]);
 
   return {
     cylinders: data ? toCylinders(data) : undefined,
     error: error as Error | undefined,
     isLoading: isLoading || (!data && !error), // first load (also true during server render)
     isRefreshing: isValidating && !!data, // refetching while the previous data is still shown
+    isLive, // socket connected → updates arrive by themselves
     refresh: () => mutate(),
   };
 }

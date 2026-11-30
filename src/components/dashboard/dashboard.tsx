@@ -144,7 +144,7 @@ function CenteredState({ children }: { children: ReactNode }) {
 export default function Dashboard({ username }: { username: string }) {
   const [view, setView] = useState<'grid' | 'table'>('grid');
   const [search, setSearch] = useState('');
-  const { cylinders, error, isLoading, isRefreshing, refresh } = useCylinders();
+  const { cylinders, error, isLoading, isRefreshing, isLive, refresh } = useCylinders();
 
   const filtered = useMemo(() => {
     const list = cylinders ?? [];
@@ -238,7 +238,8 @@ export default function Dashboard({ username }: { username: string }) {
               Hi, {username} 👋
             </Typography.Title>
             <Typography.Text type="secondary">
-              Here&apos;s how your gas cylinders are doing · updates every 30 seconds
+              Here&apos;s how your gas cylinders are doing ·{' '}
+              {isLive ? <Badge status="processing" color="#10b981" text="Live" /> : <Badge status="default" text="Offline" />}
             </Typography.Text>
           </div>
           <div className="flex items-center gap-3">
