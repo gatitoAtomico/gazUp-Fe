@@ -57,14 +57,15 @@ const toCylinders = (readings: Reading[]): Cylinder[] => {
 
 // Latest level of every device, refreshed every 30 seconds.
 export function useCylinders() {
-  const { data, error, isLoading, mutate } = useSWR(READINGS_KEY, fetchReadings, {
+  const { data, error, isLoading, isValidating, mutate } = useSWR(READINGS_KEY, fetchReadings, {
     refreshInterval: 30_000,
   });
 
   return {
     cylinders: data ? toCylinders(data) : undefined,
     error: error as Error | undefined,
-    isLoading: isLoading || (!data && !error), // also true during server render
+    isLoading: isLoading || (!data && !error), // first load (also true during server render)
+    isRefreshing: isValidating && !!data, // refetching while the previous data is still shown
     refresh: () => mutate(),
   };
 }

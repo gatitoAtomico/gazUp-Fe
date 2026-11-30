@@ -144,7 +144,7 @@ function CenteredState({ children }: { children: ReactNode }) {
 export default function Dashboard({ username }: { username: string }) {
   const [view, setView] = useState<'grid' | 'table'>('grid');
   const [search, setSearch] = useState('');
-  const { cylinders, error, isLoading, refresh } = useCylinders();
+  const { cylinders, error, isLoading, isRefreshing, refresh } = useCylinders();
 
   const filtered = useMemo(() => {
     const list = cylinders ?? [];
@@ -243,7 +243,14 @@ export default function Dashboard({ username }: { username: string }) {
           </div>
           <div className="flex items-center gap-3">
             <Tooltip title="Refresh now">
-              <Button shape="circle" size="large" icon={<ReloadOutlined />} aria-label="Refresh readings" onClick={refresh} />
+              <Button
+                shape="circle"
+                size="large"
+                icon={<ReloadOutlined spin={isRefreshing} />}
+                aria-label="Refresh readings"
+                onClick={refresh}
+                disabled={isRefreshing}
+              />
             </Tooltip>
             <RegisterDeviceButton />
           </div>
@@ -291,7 +298,10 @@ export default function Dashboard({ username }: { username: string }) {
                 </div>
               }
             >
-              {renderCylinders()}
+              {/* Spinner over the current cylinders while they're being refetched */}
+              <Spin spinning={isRefreshing} description="Refreshing…">
+                {renderCylinders()}
+              </Spin>
             </Card>
           </Col>
 
