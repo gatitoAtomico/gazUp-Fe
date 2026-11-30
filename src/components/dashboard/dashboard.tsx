@@ -1,9 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
+  Alert,
   Avatar,
   Badge,
+  Button,
   Card,
   Col,
   Dropdown,
@@ -13,9 +15,11 @@ import {
   Progress,
   Row,
   Segmented,
+  Spin,
   Statistic,
   Table,
   Tag,
+  Tooltip,
   Typography,
   type TableColumnsType,
 } from 'antd';
@@ -26,25 +30,28 @@ import {
   ClockCircleOutlined,
   DashboardOutlined,
   DatabaseOutlined,
-  EnvironmentOutlined,
   LogoutOutlined,
+  ReloadOutlined,
   SearchOutlined,
   WarningOutlined,
+  WifiOutlined,
 } from '@ant-design/icons';
 import Logo from '@/components/brand/logo';
 import CylinderGauge from '@/components/dashboard/cylinder-gauge';
-import { mockCylinders, type Cylinder } from '@/data/mock-cylinders';
+import RegisterDeviceButton from '@/components/dashboard/register-device-button';
+import { useCylinders, type Cylinder } from '@/hooks/use-cylinders';
 import { formatDateTime, getLevelStatus, STATUS_META, type LevelStatus } from '@/utils/cylinder';
 
 const { Header, Content } = Layout;
 
-const STAT_CARDS = (cylinders: Cylinder[]) => {
-  const avg = Math.round(cylinders.reduce((sum, c) => sum + c.level, 0) / cylinders.length);
-  const critical = cylinders.filter((c) => getLevelStatus(c.level) === 'critical').length;
-  const low = cylinders.filter((c) => getLevelStatus(c.level) === 'low').length;
+const getStatCards = (cylinders: Cylinder[] | undefined) => {
+  const list = cylinders ?? [];
+  const avg = list.length ? Math.round(list.reduce((sum, c) => sum + c.level, 0) / list.length) : undefined;
+  const critical = list.filter((c) => getLevelStatus(c.level) === 'critical').length;
+  const low = list.filter((c) => getLevelStatus(c.level) === 'low').length;
   return [
-    { title: 'Total cylinders', value: cylinders.length, suffix: '', icon: <DatabaseOutlined />, tint: 'bg-sky-50 text-sky-600' },
-    { title: 'Average level', value: avg, suffix: '%', icon: <DashboardOutlined />, tint: 'bg-emerald-50 text-emerald-600' },
+    { title: 'Total cylinders', value: list.length, suffix: '', icon: <DatabaseOutlined />, tint: 'bg-sky-50 text-sky-600' },
+    { title: 'Average level', value: avg ?? '–', suffix: avg === undefined ? '' : '%', icon: <DashboardOutlined />, tint: 'bg-emerald-50 text-emerald-600' },
     { title: 'Running low', value: low, suffix: '', icon: <WarningOutlined />, tint: 'bg-amber-50 text-amber-600' },
     { title: 'Refill now', value: critical, suffix: '', icon: <AlertOutlined />, tint: 'bg-red-50 text-red-600' },
   ];
@@ -52,23 +59,15 @@ const STAT_CARDS = (cylinders: Cylinder[]) => {
 
 const columns: TableColumnsType<Cylinder> = [
   {
-    title: 'Cylinder',
+    title: 'Device',
     dataIndex: 'name',
+    sorter: (a, b) => a.name.localeCompare(b.name),
     render: (_, c) => (
       <div>
         <div className="font-medium text-slate-900">{c.name}</div>
-        <div className="text-xs text-slate-400">{c.id}</div>
+        <div className="text-xs text-slate-400">{c.deviceId}</div>
       </div>
     ),
-  },
-  { title: 'Location', dataIndex: 'location', responsive: ['md'] },
-  {
-    title: 'Gas',
-    dataIndex: 'gasType',
-    responsive: ['lg'],
-    render: (gas, c) => `${gas} · ${c.capacityKg} kg`,
-    filters: ['Propane', 'Butane', 'LPG mix'].map((g) => ({ text: g, value: g })),
-    onFilter: (value, c) => c.gasType === value,
   },
   {
     title: 'Level',
@@ -80,6 +79,15 @@ const columns: TableColumnsType<Cylinder> = [
       <Progress percent={level} size="small" strokeColor={STATUS_META[getLevelStatus(level)].color} />
     ),
   },
+  {
+    title: 'Volume',
+    dataIndex: 'ml',
+    responsive: ['md'],
+    sorter: (a, b) => a.ml - b.ml,
+    render: (ml: number) => `${ml} ml`,
+  },
+  { title: 'Height', dataIndex: 'heightCm', responsive: ['lg'], render: (cm: number) => `${cm} cm` },
+  { title: 'Sensor distance', dataIndex: 'distanceMm', responsive: ['lg'], render: (mm: number) => `${mm} mm` },
   {
     title: 'Status',
     key: 'status',
@@ -94,6 +102,7 @@ const columns: TableColumnsType<Cylinder> = [
     title: 'Updated',
     dataIndex: 'lastUpdated',
     responsive: ['xl'],
+    sorter: (a, b) => a.lastUpdated.localeCompare(b.lastUpdated),
     render: (iso: string) => <span className="text-slate-500">{formatDateTime(iso)}</span>,
   },
 ];
@@ -106,7 +115,7 @@ function CylinderCard({ cylinder }: { cylinder: Cylinder }) {
         <div className="min-w-0">
           <div className="truncate font-semibold text-slate-900">{cylinder.name}</div>
           <div className="truncate text-xs text-slate-400">
-            <EnvironmentOutlined /> {cylinder.location}
+            <WifiOutlined /> {cylinder.deviceId}
           </div>
         </div>
         <Tag color={meta.tag} className="!me-0 shrink-0">
@@ -116,8 +125,9 @@ function CylinderCard({ cylinder }: { cylinder: Cylinder }) {
       <div className="flex items-end justify-between">
         <CylinderGauge level={cylinder.level} />
         <div className="text-right text-xs text-slate-500">
-          <div className="font-medium text-slate-700">{cylinder.gasType}</div>
-          <div>{cylinder.capacityKg} kg tank</div>
+          <div className="text-base font-semibold text-slate-800">{cylinder.ml} ml</div>
+          <div>{cylinder.heightCm} cm height</div>
+          <div>{cylinder.distanceMm} mm to sensor</div>
           <div className="mt-2">
             <ClockCircleOutlined /> {formatDateTime(cylinder.lastUpdated)}
           </div>
@@ -127,24 +137,78 @@ function CylinderCard({ cylinder }: { cylinder: Cylinder }) {
   );
 }
 
+function CenteredState({ children }: { children: ReactNode }) {
+  return <div className="flex min-h-64 items-center justify-center">{children}</div>;
+}
+
 export default function Dashboard({ username }: { username: string }) {
   const [view, setView] = useState<'grid' | 'table'>('grid');
   const [search, setSearch] = useState('');
-
-  const cylinders = mockCylinders;
+  const { cylinders, error, isLoading, refresh } = useCylinders();
 
   const filtered = useMemo(() => {
+    const list = cylinders ?? [];
     const q = search.trim().toLowerCase();
-    if (!q) return cylinders;
-    return cylinders.filter((c) =>
-      [c.name, c.location, c.id, c.gasType].some((field) => field.toLowerCase().includes(q)),
-    );
+    if (!q) return list;
+    return list.filter((c) => [c.name, c.deviceId].some((field) => field.toLowerCase().includes(q)));
   }, [cylinders, search]);
 
   const alerts = useMemo(
-    () => cylinders.filter((c) => getLevelStatus(c.level) !== 'ok').sort((a, b) => a.level - b.level),
+    () => (cylinders ?? []).filter((c) => getLevelStatus(c.level) !== 'ok').sort((a, b) => a.level - b.level),
     [cylinders],
   );
+
+  const renderCylinders = () => {
+    if (isLoading) {
+      return (
+        <CenteredState>
+          <Spin size="large" />
+        </CenteredState>
+      );
+    }
+    if (error && !cylinders) {
+      return (
+        <CenteredState>
+          <Alert
+            type="error"
+            showIcon
+            title="Could not load the readings"
+            description={error.message}
+            action={<Button onClick={refresh}>Retry</Button>}
+          />
+        </CenteredState>
+      );
+    }
+    if (!cylinders?.length) {
+      return (
+        <CenteredState>
+          <Empty description="No readings yet — register a device with the + button and they'll show up here" />
+        </CenteredState>
+      );
+    }
+    if (view === 'table') {
+      return (
+        <Table<Cylinder>
+          rowKey="id"
+          columns={columns}
+          dataSource={filtered}
+          pagination={{ pageSize: 6, showSizeChanger: false, showTotal: (total) => `${total} cylinders` }}
+          scroll={{ x: 'max-content' }}
+        />
+      );
+    }
+    return filtered.length ? (
+      <Row gutter={[16, 16]}>
+        {filtered.map((c) => (
+          <Col key={c.id} xs={24} sm={12} lg={8}>
+            <CylinderCard cylinder={c} />
+          </Col>
+        ))}
+      </Row>
+    ) : (
+      <Empty description="No cylinders match your search" />
+    );
+  };
 
   return (
     <Layout className="min-h-screen w-full !bg-slate-50">
@@ -173,17 +237,22 @@ export default function Dashboard({ username }: { username: string }) {
             <Typography.Title level={2} style={{ margin: 0 }}>
               Hi, {username} 👋
             </Typography.Title>
-            <Typography.Text type="secondary">Here&apos;s how your gas cylinders are doing.</Typography.Text>
+            <Typography.Text type="secondary">
+              Here&apos;s how your gas cylinders are doing · updates every 30 seconds
+            </Typography.Text>
           </div>
-          <Tag color="default" className="!me-0">
-            Demo data
-          </Tag>
+          <div className="flex items-center gap-3">
+            <Tooltip title="Refresh now">
+              <Button shape="circle" size="large" icon={<ReloadOutlined />} aria-label="Refresh readings" onClick={refresh} />
+            </Tooltip>
+            <RegisterDeviceButton />
+          </div>
         </div>
 
         <Row gutter={[16, 16]} className="mb-6">
-          {STAT_CARDS(cylinders).map((s) => (
+          {getStatCards(cylinders).map((s) => (
             <Col key={s.title} xs={12} lg={6}>
-              <Card variant="borderless" className="h-full shadow-sm">
+              <Card variant="borderless" className="h-full shadow-sm" loading={isLoading}>
                 <div className="flex items-center justify-between gap-2">
                   <Statistic title={s.title} value={s.value} suffix={s.suffix} />
                   <span className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl sm:flex ${s.tint}`}>
@@ -222,27 +291,7 @@ export default function Dashboard({ username }: { username: string }) {
                 </div>
               }
             >
-              {view === 'grid' ? (
-                filtered.length ? (
-                  <Row gutter={[16, 16]}>
-                    {filtered.map((c) => (
-                      <Col key={c.id} xs={24} sm={12} lg={8}>
-                        <CylinderCard cylinder={c} />
-                      </Col>
-                    ))}
-                  </Row>
-                ) : (
-                  <Empty description="No cylinders match your search" />
-                )
-              ) : (
-                <Table<Cylinder>
-                  rowKey="id"
-                  columns={columns}
-                  dataSource={filtered}
-                  pagination={{ pageSize: 6, showSizeChanger: false, showTotal: (total) => `${total} cylinders` }}
-                  scroll={{ x: 'max-content' }}
-                />
-              )}
+              {renderCylinders()}
             </Card>
           </Col>
 
@@ -250,6 +299,7 @@ export default function Dashboard({ username }: { username: string }) {
             <Card
               variant="borderless"
               className="shadow-sm"
+              loading={isLoading}
               title={
                 <span className="flex items-center gap-2">
                   Needs attention <Badge count={alerts.length} color="#ef4444" />
@@ -269,13 +319,18 @@ export default function Dashboard({ username }: { username: string }) {
                           </span>
                         </div>
                         <Progress percent={c.level} showInfo={false} size="small" strokeColor={meta.color} />
-                        <div className="text-xs text-slate-400">{c.location}</div>
+                        <div className="text-xs text-slate-400">
+                          {c.deviceId} · {c.ml} ml left
+                        </div>
                       </li>
                     );
                   })}
                 </ul>
               ) : (
-                <Empty description="All cylinders are well stocked" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <Empty
+                  description={cylinders?.length ? 'All cylinders are well stocked' : 'Nothing to show yet'}
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                />
               )}
             </Card>
           </Col>

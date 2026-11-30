@@ -65,6 +65,25 @@ export interface CreateDevicePayload {
   name: string;
 }
 
+// A registered device, as returned by POST /devices
+export interface Device {
+  _id: string;
+  deviceId: string;
+  name: string;
+  createdAt: string; // ISO date
+}
+
+// A sensor reading, as returned by GET /devices/reading (device is populated)
+export interface Reading {
+  _id: string;
+  timestamp: string; // ISO date
+  device: Pick<Device, "_id" | "deviceId" | "name"> | null; // null if the device was deleted
+  percent: number; // 0–100
+  ml: number;
+  heightCm: number;
+  distanceMm: number;
+}
+
 // Request options for endpoints that need a logged-in user:
 // sends the JWT and lets the interceptor refresh it if it has expired.
 const withAuth = (
@@ -93,28 +112,36 @@ const agent = {
       rfToken: string,
       onJwtRefreshed?: (jwt: string) => void,
     ) =>
-      axiosInstance.get<User>("/auth/me", withAuth(jwt, rfToken, onJwtRefreshed)),
+      axiosInstance.get<User>(
+        "/auth/me",
+        withAuth(jwt, rfToken, onJwtRefreshed),
+      ),
   },
 
   device: {
-    // POST /devices — register a device { deviceId, name }
-    // TODO: replace `unknown` with the real response type once the backend shape is known
+    // POST /devices — register a device { deviceId, name } → the created device
     create: (
       payload: CreateDevicePayload,
       jwt: string,
       rfToken: string,
       onJwtRefreshed?: (jwt: string) => void,
     ) =>
-      axiosInstance.post<unknown>("/devices", payload, withAuth(jwt, rfToken, onJwtRefreshed)),
+      axiosInstance.post<Device>(
+        "/devices",
+        payload,
+        withAuth(jwt, rfToken, onJwtRefreshed),
+      ),
 
     // GET /devices/reading — device readings from the DB
-    // TODO: replace `unknown` with the real response type once the backend shape is known
     getReadings: (
       jwt: string,
       rfToken: string,
       onJwtRefreshed?: (jwt: string) => void,
     ) =>
-      axiosInstance.get<unknown>("/devices/reading", withAuth(jwt, rfToken, onJwtRefreshed)),
+      axiosInstance.get<Reading[]>(
+        "/devices/readings",
+        withAuth(jwt, rfToken, onJwtRefreshed),
+      ),
   },
 };
 

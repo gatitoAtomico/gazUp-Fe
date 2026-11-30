@@ -11,12 +11,13 @@ export const STATUS_META: Record<LevelStatus, { label: string; color: string; ta
   ok: { label: 'Good', color: '#10b981', tag: 'success' },
 };
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
-// Formats in UTC by hand so server and browser render the same text (no hydration mismatch).
-export const formatDateTime = (iso: string) => {
-  const d = new Date(iso);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hh}:${mm}`;
-};
+// e.g. "30 Nov, 12:05" in the viewer's own time zone.
+// Readings are fetched in the browser, so this only runs client-side (no hydration mismatch).
+export const formatDateTime = (iso: string) => dateTimeFormat.format(new Date(iso));
