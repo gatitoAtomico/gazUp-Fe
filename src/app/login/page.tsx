@@ -40,7 +40,7 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      const { data } = await agent.login(username, password);
+      const { data } = await agent.auth.login(username, password);
 
       // save the tokens in cookies so the index page (server) can read them
       setCookie('jwt', data.response.jwt, { maxAge: TWO_DAYS_IN_SECONDS });

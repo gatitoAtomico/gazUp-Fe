@@ -26,7 +26,7 @@ export default function RegisterPage() {
     setSubmitting(true);
 
     try {
-      await agent.register(username, password);
+      await agent.auth.register(username, password);
       message.success('Account created — you can log in now');
       router.push('/login'); // account created → go log in
     } catch (err) {

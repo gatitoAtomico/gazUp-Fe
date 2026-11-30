@@ -32,7 +32,7 @@ async function Welcome() {
 
   let user: User | null = null;
   try {
-    const res = await agent.getUser(jwt, rfToken);
+    const res = await agent.auth.getUser(jwt, rfToken);
     user = res.data;
   } catch {
     // e.g. refresh token expired or invalid
