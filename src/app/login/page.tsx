@@ -3,14 +3,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { getCookie, setCookie } from 'cookies-next/client';
 import { isAxiosError } from 'axios';
 import { Alert, Button, Form, Input, Spin } from 'antd';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import agent, { refreshToken } from '@/utils/agent';
+import agent, { refreshSession } from '@/utils/agent';
+import { saveSession } from '@/utils/session';
 import AuthShell from '@/components/auth/auth-shell';
-
-const TWO_DAYS_IN_SECONDS = 2 * 24 * 60 * 60; // same as the backend refresh token
 
 interface LoginValues {
   username: string;
@@ -25,13 +23,8 @@ export default function LoginPage() {
 
   // If the user still has a valid refresh token, skip the login form
   useEffect(() => {
-    const rfToken = getCookie('rfToken');
-
-    (rfToken ? refreshToken(rfToken) : Promise.reject(new Error('no refresh token')))
-      .then((jwtToken) => {
-        setCookie('jwt', jwtToken, { maxAge: TWO_DAYS_IN_SECONDS });
-        router.push('/');
-      })
+    refreshSession() // saves the new JWT in the cookie
+      .then(() => router.push('/'))
       .catch(() => setLoader(false)); // no token, expired or invalid → show the form
   }, [router]);
 
@@ -43,8 +36,7 @@ export default function LoginPage() {
       const { data } = await agent.auth.login(username, password);
 
       // save the tokens in cookies so the index page (server) can read them
-      setCookie('jwt', data.response.jwt, { maxAge: TWO_DAYS_IN_SECONDS });
-      setCookie('rfToken', data.response.refreshToken, { maxAge: TWO_DAYS_IN_SECONDS });
+      saveSession(data.response.jwt, data.response.refreshToken);
 
       // navigate to the index page after a successful login
       router.push('/');

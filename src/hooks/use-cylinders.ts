@@ -3,10 +3,8 @@
 import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { io } from 'socket.io-client';
-import { getCookie, setCookie } from 'cookies-next/client';
-import agent, { refreshToken, type Reading } from '@/utils/agent';
-
-const TWO_DAYS_IN_SECONDS = 2 * 24 * 60 * 60; // same as the login page
+import agent, { refreshSession, type Reading } from '@/utils/agent';
+import { getJwt } from '@/utils/session';
 
 // SWR cache key — call mutate(READINGS_KEY) to refetch (e.g. after registering a device)
 export const READINGS_KEY = 'devices/reading';
@@ -23,18 +21,8 @@ export interface Cylinder {
   lastUpdated: string; // ISO date
 }
 
-// Cookies are read when the request runs (not at render), so a JWT refreshed
-// by an earlier request is always picked up.
-const fetchReadings = async () => {
-  const jwt = getCookie('jwt');
-  const rfToken = getCookie('rfToken');
-  if (!jwt || !rfToken) throw new Error('Your session has expired — please log in again');
-
-  const { data } = await agent.device.getReadings(jwt, rfToken, (newJwt) =>
-    setCookie('jwt', newJwt, { maxAge: TWO_DAYS_IN_SECONDS }),
-  );
-  return data;
-};
+// The agent adds (and refreshes) the JWT from the cookies by itself
+const fetchReadings = async () => (await agent.device.getReadings()).data;
 
 // The API can return several readings per device → keep only the newest one for each.
 const toCylinders = (readings: Reading[]): Cylinder[] => {
@@ -66,7 +54,7 @@ export function useCylinders() {
   useEffect(() => {
     const socket = io(process.env.NEXT_PUBLIC_API_URL, {
       // a function, so every (re)connect sends the newest JWT from the cookie
-      auth: (cb) => cb({ token: getCookie('jwt') }),
+      auth: (cb) => cb({ token: getJwt() }),
     });
 
     let firstConnect = true;
@@ -81,11 +69,9 @@ export function useCylinders() {
     // The server rejected the JWT (see backend utils/socket.ts)
     socket.on('connect_error', async (err) => {
       setIsLive(false);
-      const rfToken = getCookie('rfToken');
-      if (err.message !== 'tokenExpired' || !rfToken) return;
+      if (err.message !== 'tokenExpired') return;
       try {
-        const newJwt = await refreshToken(rfToken);
-        setCookie('jwt', newJwt, { maxAge: TWO_DAYS_IN_SECONDS });
+        await refreshSession(); // saves the new JWT in the cookie
         socket.connect(); // try again with the new JWT
       } catch {
         // refresh token expired too, the next page load sends the user to login

@@ -1,15 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { getCookie, setCookie } from 'cookies-next/client';
 import { isAxiosError } from 'axios';
 import { Alert, App, Button, Form, Input, Modal, Tooltip } from 'antd';
 import { BarcodeOutlined, PlusOutlined, TagOutlined } from '@ant-design/icons';
 import { mutate } from 'swr';
-import agent, { type CreateDevicePayload } from '@/utils/agent';
+import agent, { SessionExpiredError, type CreateDevicePayload } from '@/utils/agent';
 import { READINGS_KEY } from '@/hooks/use-cylinders';
-
-const TWO_DAYS_IN_SECONDS = 2 * 24 * 60 * 60; // same as the login page
 
 // Round "+" button that opens a modal for registering a new device (POST /devices).
 export default function RegisterDeviceButton() {
@@ -27,28 +24,24 @@ export default function RegisterDeviceButton() {
 
   const handleFinish = async (values: CreateDevicePayload) => {
     setError('');
-
-    // The auth cookies are set by the login page; the dashboard is only shown when they exist
-    const jwt = getCookie('jwt');
-    const rfToken = getCookie('rfToken');
-    if (!jwt || !rfToken) {
-      setError('Your session has expired — please log in again');
-      return;
-    }
-
     setSubmitting(true);
     try {
-      const { data: device } = await agent.device.create(
-        { deviceId: values.deviceId.trim(), name: values.name.trim() },
-        jwt,
-        rfToken,
-        (newJwt) => setCookie('jwt', newJwt, { maxAge: TWO_DAYS_IN_SECONDS }), // keep the refreshed JWT
-      );
+      // the agent adds (and refreshes) the JWT from the cookies by itself
+      const { data: device } = await agent.device.create({
+        deviceId: values.deviceId.trim(),
+        name: values.name.trim(),
+      });
       message.success(`Device "${device.name}" registered`);
       close();
       mutate(READINGS_KEY); // refetch the dashboard readings
     } catch (err) {
-      setError(isAxiosError(err) ? (err.response?.data?.message ?? 'Cannot reach the server') : 'Could not register the device');
+      setError(
+        isAxiosError(err)
+          ? (err.response?.data?.message ?? 'Cannot reach the server')
+          : err instanceof SessionExpiredError
+            ? err.message
+            : 'Could not register the device',
+      );
     } finally {
       setSubmitting(false);
     }
