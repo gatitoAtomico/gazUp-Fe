@@ -1,6 +1,7 @@
 // Shared helpers for showing cylinder gas levels consistently across the UI.
 
-// The status groups the backend sorts readings into (GET /devices/readings)
+// The statuses the backend sorts devices into by their latest reading (GET /devices/readings?status=):
+// critical < 20%, warning 20% up to (not including) 40%, ok ≥ 40%. Only the backend applies these limits.
 export type LevelStatus = 'critical' | 'warning' | 'ok';
 
 // Order the categories are shown in

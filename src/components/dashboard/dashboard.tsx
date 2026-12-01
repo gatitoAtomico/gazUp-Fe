@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Alert,
   Avatar,
@@ -10,8 +10,8 @@ import {
   Col,
   Dropdown,
   Empty,
-  Input,
   Layout,
+  Pagination,
   Progress,
   Row,
   Segmented,
@@ -29,21 +29,28 @@ import {
   BarsOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
-  DashboardOutlined,
   DatabaseOutlined,
   LogoutOutlined,
   ReloadOutlined,
-  SearchOutlined,
   WarningOutlined,
   WifiOutlined,
 } from '@ant-design/icons';
 import Logo from '@/components/brand/logo';
 import CylinderGauge from '@/components/dashboard/cylinder-gauge';
 import RegisterDeviceButton from '@/components/dashboard/register-device-button';
-import { useCylinders, type Cylinder, type CylinderGroups } from '@/hooks/use-cylinders';
+import {
+  PAGE_SIZES,
+  refreshReadings,
+  useLiveReadings,
+  useReadings,
+  type Cylinder,
+  type ReadingsResult,
+} from '@/hooks/use-cylinders';
 import { formatDateTime, STATUS_META, STATUSES, type LevelStatus } from '@/utils/cylinder';
 
 const { Header, Content } = Layout;
+
+type View = 'grid' | 'table';
 
 const STATUS_ICONS: Record<LevelStatus, ReactNode> = {
   critical: <AlertOutlined />,
@@ -51,22 +58,32 @@ const STATUS_ICONS: Record<LevelStatus, ReactNode> = {
   ok: <CheckCircleOutlined />,
 };
 
-const getStatCards = (groups: CylinderGroups | undefined, cylinders: Cylinder[] | undefined) => {
-  const list = cylinders ?? [];
-  const avg = list.length ? Math.round(list.reduce((sum, c) => sum + c.level, 0) / list.length) : undefined;
-  return [
-    { title: 'Total cylinders', value: list.length, suffix: '', icon: <DatabaseOutlined />, tint: 'bg-sky-50 text-sky-600' },
-    { title: 'Average level', value: avg ?? '–', suffix: avg === undefined ? '' : '%', icon: <DashboardOutlined />, tint: 'bg-emerald-50 text-emerald-600' },
-    { title: 'Warning', value: groups?.warning.length ?? 0, suffix: '', icon: <WarningOutlined />, tint: 'bg-amber-50 text-amber-600' },
-    { title: 'Critical', value: groups?.critical.length ?? 0, suffix: '', icon: <AlertOutlined />, tint: 'bg-red-50 text-red-600' },
-  ];
-};
+// The page each section is on, sent to the backend as ?page=&limit=
+interface Paging {
+  page: number;
+  limit: number;
+}
+
+const FIRST_PAGE: Paging = { page: 1, limit: PAGE_SIZES[0] };
+
+// All from the `total` of each status â€” the only numbers that cover every page.
+// (No average: the browser only has the page on screen, not every cylinder.)
+const getStatCards = (sections: Record<LevelStatus, ReadingsResult>) => [
+  {
+    title: 'Total cylinders',
+    value: STATUSES.reduce((sum, s) => sum + sections[s].total, 0),
+    icon: <DatabaseOutlined />,
+    tint: 'bg-sky-50 text-sky-600',
+  },
+  { title: 'OK', value: sections.ok.total, icon: <CheckCircleOutlined />, tint: 'bg-emerald-50 text-emerald-600' },
+  { title: 'Warning', value: sections.warning.total, icon: <WarningOutlined />, tint: 'bg-amber-50 text-amber-600' },
+  { title: 'Critical', value: sections.critical.total, icon: <AlertOutlined />, tint: 'bg-red-50 text-red-600' },
+];
 
 const columns: TableColumnsType<Cylinder> = [
   {
     title: 'Device',
     dataIndex: 'name',
-    sorter: (a, b) => a.name.localeCompare(b.name),
     render: (_, c) => (
       <div>
         <div className="font-medium text-slate-900">{c.name}</div>
@@ -78,15 +95,12 @@ const columns: TableColumnsType<Cylinder> = [
     title: 'Level',
     dataIndex: 'level',
     width: 220,
-    sorter: (a, b) => a.level - b.level,
-    defaultSortOrder: 'ascend',
     render: (level: number, c) => <Progress percent={level} size="small" strokeColor={STATUS_META[c.status].color} />,
   },
   {
     title: 'Volume',
     dataIndex: 'ml',
     responsive: ['md'],
-    sorter: (a, b) => a.ml - b.ml,
     render: (ml: number) => `${ml} ml`,
   },
   { title: 'Height', dataIndex: 'heightCm', responsive: ['lg'], render: (cm: number) => `${cm} cm` },
@@ -95,7 +109,6 @@ const columns: TableColumnsType<Cylinder> = [
     title: 'Updated',
     dataIndex: 'lastUpdated',
     responsive: ['xl'],
-    sorter: (a, b) => a.lastUpdated.localeCompare(b.lastUpdated),
     render: (iso: string) => <span className="text-slate-500">{formatDateTime(iso)}</span>,
   },
 ];
@@ -130,52 +143,83 @@ function CylinderCard({ cylinder }: { cylinder: Cylinder }) {
   );
 }
 
-// One category (critical / warning / ok) with its cylinders as cards or a table
+function CenteredState({ children }: { children: ReactNode }) {
+  return <div className="flex min-h-48 items-center justify-center">{children}</div>;
+}
+
+// One status (critical / warning / ok): shows the page the backend sent, and uses its `total`
+// to tell how many pages there are (so whether there's a next one).
 function StatusSection({
   status,
-  cylinders,
-  total,
   view,
-  searching,
+  data,
+  paging,
+  onPagingChange,
 }: {
   status: LevelStatus;
-  cylinders: Cylinder[]; // after the search filter
-  total: number; // before the search filter
-  view: 'grid' | 'table';
-  searching: boolean;
+  view: View;
+  data: ReadingsResult;
+  paging: Paging;
+  onPagingChange: (paging: Paging) => void;
 }) {
   const meta = STATUS_META[status];
+  const { cylinders, total, error, isLoading, retry } = data;
+
+  const pagination = {
+    current: paging.page,
+    pageSize: paging.limit,
+    total,
+    pageSizeOptions: PAGE_SIZES,
+    showSizeChanger: true, // antd only shows it above 50 rows by default
+    showTotal: (count: number, [from, to]: [number, number]) => `${from}â€“${to} of ${count}`,
+    // a new page size â†’ back to page 1
+    onChange: (page: number, limit: number) => onPagingChange({ page: limit === paging.limit ? page : 1, limit }),
+  };
 
   const body = () => {
-    if (!cylinders.length) {
+    if (isLoading) {
       return (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={searching && total ? 'No cylinders match your search' : `No ${meta.title.toLowerCase()} cylinders`}
+        <CenteredState>
+          <Spin />
+        </CenteredState>
+      );
+    }
+    if (error && !cylinders) {
+      return (
+        <Alert
+          type="error"
+          showIcon
+          title={`Could not load the ${meta.title.toLowerCase()} cylinders`}
+          description={error.message}
+          action={<Button onClick={retry}>Retry</Button>}
         />
       );
+    }
+    if (!cylinders?.length) {
+      return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`No ${meta.title.toLowerCase()} cylinders`} />;
     }
     if (view === 'table') {
       return (
         <Table<Cylinder>
           rowKey="id"
           columns={columns}
-          dataSource={cylinders}
-          pagination={{ pageSize: 6, showSizeChanger: false, hideOnSinglePage: true }}
+          dataSource={cylinders} // just this page; `total` in pagination makes antd page on the server
+          pagination={pagination}
           scroll={{ x: 'max-content' }}
         />
       );
     }
     return (
-      <Row gutter={[16, 16]}>
-        {[...cylinders]
-          .sort((a, b) => a.level - b.level)
-          .map((c) => (
+      <>
+        <Row gutter={[16, 16]}>
+          {cylinders.map((c) => (
             <Col key={c.id} xs={24} sm={12} lg={8}>
               <CylinderCard cylinder={c} />
             </Col>
           ))}
-      </Row>
+        </Row>
+        <Pagination {...pagination} align="end" className="!mt-4" />
+      </>
     );
   };
 
@@ -188,7 +232,7 @@ function StatusSection({
         <span className="flex items-center gap-2">
           <span style={{ color: meta.color }}>{STATUS_ICONS[status]}</span>
           {meta.title}
-          <Badge count={cylinders.length} showZero color={meta.color} />
+          <Badge count={total} showZero overflowCount={999} color={meta.color} />
         </span>
       }
     >
@@ -197,22 +241,49 @@ function StatusSection({
   );
 }
 
-function CenteredState({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-64 items-center justify-center">{children}</div>;
-}
-
 export default function Dashboard({ username }: { username: string }) {
-  const [view, setView] = useState<'grid' | 'table'>('grid');
-  const [search, setSearch] = useState('');
-  const { groups, cylinders, error, isLoading, isRefreshing, isLive, refresh } = useCylinders();
+  const [view, setView] = useState<View>('grid');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [paging, setPaging] = useState<Record<LevelStatus, Paging>>({
+    critical: FIRST_PAGE,
+    warning: FIRST_PAGE,
+    ok: FIRST_PAGE,
+  });
+  const sections: Record<LevelStatus, ReadingsResult> = {
+    critical: useReadings('critical', paging.critical.page, paging.critical.limit),
+    warning: useReadings('warning', paging.warning.page, paging.warning.limit),
+    ok: useReadings('ok', paging.ok.page, paging.ok.limit),
+  };
+  const isLive = useLiveReadings();
 
-  const filteredGroups = useMemo(() => {
-    if (!groups) return undefined;
-    const q = search.trim().toLowerCase();
-    if (!q) return groups;
-    const matches = (c: Cylinder) => [c.name, c.deviceId].some((field) => field.toLowerCase().includes(q));
-    return Object.fromEntries(STATUSES.map((s) => [s, groups[s].filter(matches)])) as CylinderGroups;
-  }, [groups, search]);
+  // Devices can move to another status while a page is open, so a status can shrink:
+  // if its current page no longer exists, go to its last page (adjusting state while rendering).
+  const outOfRange = STATUSES.filter((s) => {
+    const lastPage = Math.max(1, Math.ceil(sections[s].total / paging[s].limit));
+    return sections[s].cylinders && paging[s].page > lastPage;
+  });
+  if (outOfRange.length) {
+    setPaging((prev) => {
+      const next = { ...prev };
+      for (const s of outOfRange) {
+        next[s] = { ...prev[s], page: Math.max(1, Math.ceil(sections[s].total / prev[s].limit)) };
+      }
+      return next;
+    });
+  }
+
+  const isLoading = STATUSES.some((s) => sections[s].isLoading);
+  const failed = STATUSES.map((s) => sections[s].error).filter(Boolean);
+  const total = STATUSES.reduce((sum, s) => sum + sections[s].total, 0);
+
+  const refresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await refreshReadings();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const renderSections = () => {
     if (isLoading) {
@@ -222,24 +293,25 @@ export default function Dashboard({ username }: { username: string }) {
         </CenteredState>
       );
     }
-    if (error && !groups) {
+    // Every status failed (e.g. server down) â†’ one error instead of three
+    if (failed.length === STATUSES.length) {
       return (
         <CenteredState>
           <Alert
             type="error"
             showIcon
             title="Could not load the readings"
-            description={error.message}
+            description={failed[0]?.message}
             action={<Button onClick={refresh}>Retry</Button>}
           />
         </CenteredState>
       );
     }
-    if (!groups || !filteredGroups || !cylinders?.length) {
+    if (!failed.length && !total) {
       return (
         <Card variant="borderless" className="shadow-sm">
           <CenteredState>
-            <Empty description="No readings yet — register a device with the + button and they'll show up here" />
+            <Empty description="No readings yet â€” register a device with the + button and they'll show up here" />
           </CenteredState>
         </Card>
       );
@@ -250,10 +322,10 @@ export default function Dashboard({ username }: { username: string }) {
           <StatusSection
             key={s}
             status={s}
-            cylinders={filteredGroups[s]}
-            total={groups[s].length}
             view={view}
-            searching={!!search.trim()}
+            data={sections[s]}
+            paging={paging[s]}
+            onPagingChange={(p) => setPaging((prev) => ({ ...prev, [s]: p }))}
           />
         ))}
       </div>
@@ -285,10 +357,10 @@ export default function Dashboard({ username }: { username: string }) {
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <Typography.Title level={2} style={{ margin: 0 }}>
-              Hi, {username} 👋
+              Hi, {username} ðŸ‘‹
             </Typography.Title>
             <Typography.Text type="secondary">
-              Here&apos;s how your gas cylinders are doing ·{' '}
+              Here&apos;s how your gas cylinders are doing Â·{' '}
               {isLive ? <Badge status="processing" color="#10b981" text="Live" /> : <Badge status="default" text="Offline" />}
             </Typography.Text>
           </div>
@@ -308,11 +380,11 @@ export default function Dashboard({ username }: { username: string }) {
         </div>
 
         <Row gutter={[16, 16]} className="mb-6">
-          {getStatCards(groups, cylinders).map((s) => (
+          {getStatCards(sections).map((s) => (
             <Col key={s.title} xs={12} lg={6}>
               <Card variant="borderless" className="h-full shadow-sm" loading={isLoading}>
                 <div className="flex items-center justify-between gap-2">
-                  <Statistic title={s.title} value={s.value} suffix={s.suffix} />
+                  <Statistic title={s.title} value={s.value} />
                   <span className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl sm:flex ${s.tint}`}>
                     {s.icon}
                   </span>
@@ -326,27 +398,16 @@ export default function Dashboard({ username }: { username: string }) {
           <Typography.Title level={4} style={{ margin: 0 }}>
             Cylinders
           </Typography.Title>
-          <div className="flex items-center gap-2">
-            <Input
-              allowClear
-              prefix={<SearchOutlined className="text-slate-400" />}
-              placeholder="Search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="!w-36 sm:!w-52"
-            />
-            <Segmented
-              value={view}
-              onChange={(v) => setView(v as 'grid' | 'table')}
-              options={[
-                { value: 'grid', icon: <AppstoreOutlined />, title: 'Grid view' },
-                { value: 'table', icon: <BarsOutlined />, title: 'Table view' },
-              ]}
-            />
-          </div>
+          <Segmented
+            value={view}
+            onChange={(v) => setView(v as View)}
+            options={[
+              { value: 'grid', icon: <AppstoreOutlined />, title: 'Grid view' },
+              { value: 'table', icon: <BarsOutlined />, title: 'Table view' },
+            ]}
+          />
         </div>
 
-        {/* No overlay while refetching: live readings trigger refetches often, the reload icon spins instead */}
         {renderSections()}
       </Content>
     </Layout>

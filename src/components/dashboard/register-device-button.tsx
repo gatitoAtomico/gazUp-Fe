@@ -4,9 +4,8 @@ import { useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Alert, App, Button, Form, Input, Modal, Tooltip } from 'antd';
 import { BarcodeOutlined, PlusOutlined, TagOutlined } from '@ant-design/icons';
-import { mutate } from 'swr';
 import agent, { SessionExpiredError, type CreateDevicePayload } from '@/utils/agent';
-import { READINGS_KEY } from '@/hooks/use-cylinders';
+import { refreshReadings } from '@/hooks/use-cylinders';
 
 // Round "+" button that opens a modal for registering a new device (POST /devices).
 export default function RegisterDeviceButton() {
@@ -33,7 +32,7 @@ export default function RegisterDeviceButton() {
       });
       message.success(`Device "${device.name}" registered`);
       close();
-      mutate(READINGS_KEY); // refetch the dashboard readings
+      refreshReadings(); // refetch the dashboard readings
     } catch (err) {
       setError(
         isAxiosError(err)

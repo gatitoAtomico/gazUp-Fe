@@ -1,5 +1,6 @@
 import axios, { type AxiosError } from "axios";
 import { getJwt, getRfToken, saveJwt } from "@/utils/session";
+import type { LevelStatus } from "@/utils/cylinder";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -137,18 +138,35 @@ export interface Device {
 export interface Reading {
   _id: string;
   timestamp: string; // ISO date
-  device: Pick<Device, "_id" | "deviceId" | "name"> | null; // null if the device was deleted
+  device: Pick<Device, "_id" | "deviceId" | "name"> | null; // the backend leaves out deleted devices
   percent: number; // 0–100
   ml: number;
   heightCm: number;
   distanceMm: number;
 }
 
-// GET /devices/readings — the latest reading of every device, grouped by level status
-export interface ReadingsResponse {
-  critical: Reading[];
-  warning: Reading[];
-  ok: Reading[];
+// Query params of GET /devices/readings
+export interface ReadingsQuery {
+  status: LevelStatus; // critical < 20% ≤ warning < 40% ≤ ok
+  page?: number; // whole number ≥ 1, default 1
+  limit?: number; // whole number 1–50, default 6
+}
+
+// GET /devices/readings — one page of the latest reading per device in one status,
+// sorted by percent ascending
+export interface ReadingsPage {
+  items: Reading[];
+  page: number;
+  limit: number;
+  total: number; // devices in this status, across all pages
+}
+
+// Socket "reading" event — sent only to the owner of the device
+export interface ReadingEvent {
+  deviceId: string; // device _id
+  previousStatus: LevelStatus | null; // null on the device's first reading
+  status: LevelStatus;
+  reading: Reading;
 }
 
 // ─── Endpoints ───────────────────────────────────────────────────────────────
@@ -178,8 +196,9 @@ const agent = {
     create: (payload: CreateDevicePayload) =>
       browserInstance.post<Device>("/devices", payload),
 
-    // GET /devices/readings — latest reading per device, grouped into critical / warning / ok
-    getReadings: () => browserInstance.get<ReadingsResponse>("/devices/readings"),
+    // GET /devices/readings?status=&page=&limit= — one page of one status
+    getReadings: (params: ReadingsQuery) =>
+      browserInstance.get<ReadingsPage>("/devices/readings", { params }),
   },
 };
 

@@ -1,21 +1,42 @@
-'use client';
+"use client";
 
-import { useEffect, useMemo, useState } from 'react';
-import useSWR from 'swr';
-import { io } from 'socket.io-client';
-import agent, { refreshSession, type Reading, type ReadingsResponse } from '@/utils/agent';
-import { getJwt } from '@/utils/session';
-import { STATUSES, type LevelStatus } from '@/utils/cylinder';
+import { useEffect, useMemo, useState } from "react";
+import useSWR, { mutate as globalMutate } from "swr";
+import { io } from "socket.io-client";
+import agent, {
+  refreshSession,
+  type Reading,
+  type ReadingEvent,
+} from "@/utils/agent";
+import { getJwt } from "@/utils/session";
+import type { LevelStatus } from "@/utils/cylinder";
 
-// SWR cache key — call mutate(READINGS_KEY) to refetch (e.g. after registering a device)
-export const READINGS_KEY = 'devices/reading';
+// Page sizes the user can pick (the backend allows a limit of 1–50); the first is the default
+export const PAGE_SIZES = [5, 10, 50];
+
+// Socket readings arriving within this time cause one refetch, not one each (ms)
+const REFETCH_DELAY = 1000;
+
+// SWR cache key of one page of one status
+const readingsKey = (status: LevelStatus, page: number, limit: number) =>
+  ["readings", status, page, limit] as const;
+
+// Refetch all statuses, or only the ones given.
+// Call it after something changes the readings, e.g. registering a device.
+export const refreshReadings = (statuses?: LevelStatus[]) =>
+  globalMutate(
+    (key) =>
+      Array.isArray(key) &&
+      key[0] === "readings" &&
+      (!statuses || statuses.includes(key[1] as LevelStatus)),
+  );
 
 // One cylinder on the dashboard = the latest reading of one device
 export interface Cylinder {
   id: string; // device _id
   deviceId: string;
   name: string;
-  status: LevelStatus; // the group the backend put it in
+  status: LevelStatus; // the status the backend put it in
   level: number; // %
   ml: number;
   heightCm: number;
@@ -23,13 +44,8 @@ export interface Cylinder {
   lastUpdated: string; // ISO date
 }
 
-export type CylinderGroups = Record<LevelStatus, Cylinder[]>;
-
-// The agent adds (and refreshes) the JWT from the cookies by itself
-const fetchReadings = async () => (await agent.device.getReadings()).data;
-
 const toCylinder = (r: Reading, status: LevelStatus): Cylinder | null =>
-  r.device // null when the device was deleted — nothing to show it under
+  r.device
     ? {
         id: r.device._id,
         deviceId: r.device.deviceId,
@@ -43,21 +59,37 @@ const toCylinder = (r: Reading, status: LevelStatus): Cylinder | null =>
       }
     : null;
 
-// The backend already groups the readings (critical / warning / ok) → keep its grouping
-const toGroups = (data: ReadingsResponse): CylinderGroups => {
-  const groups = {} as CylinderGroups;
-  for (const status of STATUSES) {
-    groups[status] = (data[status] ?? [])
-      .map((r) => toCylinder(r, status))
-      .filter((c): c is Cylinder => c !== null);
-  }
-  return groups;
-};
+// One page of one status (GET /devices/readings?status=&page=&limit=), lowest level first.
+// The response's `total` tells how many devices the status has, so how many pages there are.
+export function useReadings(status: LevelStatus, page: number, limit: number) {
+  const { data, error, isLoading, mutate } = useSWR(
+    readingsKey(status, page, limit),
+    async () =>
+      (await agent.device.getReadings({ status, page, limit })).data,
+    { keepPreviousData: true }, // keep showing the old page while the next one loads
+  );
 
-// Latest level of every device, grouped by status: loaded with GET /devices/readings,
-// and fetched again whenever the server's "reading" socket event says a board sent a new one.
-export function useCylinders() {
-  const { data, error, isLoading, isValidating, mutate } = useSWR(READINGS_KEY, fetchReadings);
+  const cylinders = useMemo(
+    () =>
+      data?.items
+        .map((r) => toCylinder(r, status))
+        .filter((c): c is Cylinder => c !== null),
+    [data, status],
+  );
+
+  return {
+    cylinders,
+    total: data?.total ?? 0, // all devices in this status, across all pages
+    error: error as Error | undefined,
+    isLoading: isLoading || (!data && !error), // also true during server render
+    retry: () => mutate(),
+  };
+}
+
+export type ReadingsResult = ReturnType<typeof useReadings>;
+
+// Socket connection: when a board sends a reading, refetch only the statuses it can have changed.
+export function useLiveReadings() {
   const [isLive, setIsLive] = useState(false);
 
   useEffect(() => {
@@ -67,18 +99,18 @@ export function useCylinders() {
     });
 
     let firstConnect = true;
-    socket.on('connect', () => {
+    socket.on("connect", () => {
       setIsLive(true);
       // after a reconnect, fetch again in case readings arrived while we were offline
-      if (!firstConnect) mutate();
+      if (!firstConnect) refreshReadings();
       firstConnect = false;
     });
-    socket.on('disconnect', () => setIsLive(false));
+    socket.on("disconnect", () => setIsLive(false));
 
     // The server rejected the JWT (see backend utils/socket.ts)
-    socket.on('connect_error', async (err) => {
+    socket.on("connect_error", async (err) => {
       setIsLive(false);
-      if (err.message !== 'tokenExpired') return;
+      if (err.message !== "tokenExpired") return;
       try {
         await refreshSession(); // saves the new JWT in the cookie
         socket.connect(); // try again with the new JWT
@@ -87,27 +119,27 @@ export function useCylinders() {
       }
     });
 
-    // A board sent a new reading → refetch, so the backend decides which group it belongs in.
-    // (SWR merges calls that arrive close together into one request.)
-    socket.on('reading', () => {
-      mutate();
+    // The server only sends readings of the user's own devices.
+    // Refetch the statuses the device left and joined (often the same one).
+    // Readings arriving within REFETCH_DELAY are grouped into one refetch
+    // (SWR's mutate doesn't dedupe, it always starts a new request).
+    const pending = new Set<LevelStatus>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    socket.on("reading", (event: ReadingEvent) => {
+      pending.add(event.status);
+      if (event.previousStatus) pending.add(event.previousStatus);
+      timer ??= setTimeout(() => {
+        refreshReadings([...pending]);
+        pending.clear();
+        timer = undefined;
+      }, REFETCH_DELAY);
     });
 
     return () => {
+      clearTimeout(timer);
       socket.disconnect();
     };
-  }, [mutate]);
+  }, []);
 
-  const groups = useMemo(() => (data ? toGroups(data) : undefined), [data]);
-  const cylinders = useMemo(() => (groups ? STATUSES.flatMap((s) => groups[s]) : undefined), [groups]);
-
-  return {
-    groups,
-    cylinders, // all groups in one list
-    error: error as Error | undefined,
-    isLoading: isLoading || (!data && !error), // first load (also true during server render)
-    isRefreshing: isValidating && !!data, // refetching while the previous data is still shown
-    isLive, // socket connected → updates arrive by themselves
-    refresh: () => mutate(),
-  };
+  return isLive;
 }
