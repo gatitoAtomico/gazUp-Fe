@@ -25,9 +25,9 @@ export default function AuthShell({ title, subtitle, children }: { title: string
 
         <div className="relative">
           <div className="mb-10 flex items-end gap-6">
-            <CylinderGauge level={82} size="lg" />
-            <CylinderGauge level={36} size="md" />
-            <CylinderGauge level={12} size="sm" />
+            <CylinderGauge level={82} status="ok" size="lg" />
+            <CylinderGauge level={36} status="warning" size="md" />
+            <CylinderGauge level={12} status="critical" size="sm" />
           </div>
           <h2 className="mb-6 max-w-md text-3xl leading-tight font-semibold">Never run out of gas again.</h2>
           <ul className="space-y-3">

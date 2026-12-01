@@ -144,6 +144,13 @@ export interface Reading {
   distanceMm: number;
 }
 
+// GET /devices/readings — the latest reading of every device, grouped by level status
+export interface ReadingsResponse {
+  critical: Reading[];
+  warning: Reading[];
+  ok: Reading[];
+}
+
 // ─── Endpoints ───────────────────────────────────────────────────────────────
 
 const agent = {
@@ -171,8 +178,8 @@ const agent = {
     create: (payload: CreateDevicePayload) =>
       browserInstance.post<Device>("/devices", payload),
 
-    // GET /devices/readings — device readings from the DB
-    getReadings: () => browserInstance.get<Reading[]>("/devices/readings"),
+    // GET /devices/readings — latest reading per device, grouped into critical / warning / ok
+    getReadings: () => browserInstance.get<ReadingsResponse>("/devices/readings"),
   },
 };
 

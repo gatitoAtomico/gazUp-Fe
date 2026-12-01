@@ -1,4 +1,4 @@
-import { getLevelStatus, STATUS_META } from '@/utils/cylinder';
+import { STATUS_META, type LevelStatus } from '@/utils/cylinder';
 
 const SIZES = {
   sm: { body: 'h-20 w-11 rounded-[14px]', valve: 'h-1.5 w-4', text: 'text-xs' },
@@ -6,9 +6,17 @@ const SIZES = {
   lg: { body: 'h-44 w-24 rounded-[26px]', valve: 'h-3 w-9', text: 'text-lg' },
 };
 
-// A drawn gas cylinder whose fill height and colour show the gas level.
-export default function CylinderGauge({ level, size = 'md' }: { level: number; size?: keyof typeof SIZES }) {
-  const color = STATUS_META[getLevelStatus(level)].color;
+// A drawn gas cylinder whose fill height shows the gas level and colour shows the status.
+export default function CylinderGauge({
+  level,
+  status,
+  size = 'md',
+}: {
+  level: number;
+  status: LevelStatus;
+  size?: keyof typeof SIZES;
+}) {
+  const color = STATUS_META[status].color;
   const s = SIZES[size];
 
   return (

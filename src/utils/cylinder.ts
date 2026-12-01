@@ -1,14 +1,15 @@
 // Shared helpers for showing cylinder gas levels consistently across the UI.
 
-export type LevelStatus = 'critical' | 'low' | 'ok';
+// The status groups the backend sorts readings into (GET /devices/readings)
+export type LevelStatus = 'critical' | 'warning' | 'ok';
 
-export const getLevelStatus = (level: number): LevelStatus =>
-  level < 20 ? 'critical' : level < 40 ? 'low' : 'ok';
+// Order the categories are shown in
+export const STATUSES: LevelStatus[] = ['critical', 'warning', 'ok'];
 
-export const STATUS_META: Record<LevelStatus, { label: string; color: string; tag: string }> = {
-  critical: { label: 'Refill now', color: '#ef4444', tag: 'error' },
-  low: { label: 'Low', color: '#f59e0b', tag: 'warning' },
-  ok: { label: 'Good', color: '#10b981', tag: 'success' },
+export const STATUS_META: Record<LevelStatus, { label: string; title: string; color: string; tag: string }> = {
+  critical: { label: 'Refill now', title: 'Critical', color: '#ef4444', tag: 'error' },
+  warning: { label: 'Low', title: 'Warning', color: '#f59e0b', tag: 'warning' },
+  ok: { label: 'Good', title: 'OK', color: '#10b981', tag: 'success' },
 };
 
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
