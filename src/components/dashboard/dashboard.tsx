@@ -66,7 +66,10 @@ interface Paging {
 
 const FIRST_PAGE: Paging = { page: 1, limit: PAGE_SIZES[0] };
 
-// All from the `total` of each status â€” the only numbers that cover every page.
+// Shortest time the refresh loader stays on screen (ms)
+const MIN_REFRESH_MS = 500;
+
+// All from the `total` of each status — the only numbers that cover every page.
 // (No average: the browser only has the page on screen, not every cylinder.)
 const getStatCards = (sections: Record<LevelStatus, ReadingsResult>) => [
   {
@@ -155,12 +158,14 @@ function StatusSection({
   data,
   paging,
   onPagingChange,
+  refreshing,
 }: {
   status: LevelStatus;
   view: View;
   data: ReadingsResult;
   paging: Paging;
   onPagingChange: (paging: Paging) => void;
+  refreshing: boolean; // the refresh button was pressed
 }) {
   const meta = STATUS_META[status];
   const { cylinders, total, error, isLoading, retry } = data;
@@ -171,8 +176,8 @@ function StatusSection({
     total,
     pageSizeOptions: PAGE_SIZES,
     showSizeChanger: true, // antd only shows it above 50 rows by default
-    showTotal: (count: number, [from, to]: [number, number]) => `${from}â€“${to} of ${count}`,
-    // a new page size â†’ back to page 1
+    showTotal: (count: number, [from, to]: [number, number]) => `${from}–${to} of ${count}`,
+    // a new page size → back to page 1
     onChange: (page: number, limit: number) => onPagingChange({ page: limit === paging.limit ? page : 1, limit }),
   };
 
@@ -236,7 +241,10 @@ function StatusSection({
         </span>
       }
     >
-      {body()}
+      {/* Only for the refresh button — socket updates refetch quietly in the background */}
+      <Spin spinning={refreshing} description="Refreshing…">
+        {body()}
+      </Spin>
     </Card>
   );
 }
@@ -279,7 +287,8 @@ export default function Dashboard({ username }: { username: string }) {
   const refresh = async () => {
     setIsRefreshing(true);
     try {
-      await refreshReadings();
+      // at least MIN_REFRESH_MS, so a fast response doesn't make the loader just blink
+      await Promise.all([refreshReadings(), new Promise((resolve) => setTimeout(resolve, MIN_REFRESH_MS))]);
     } finally {
       setIsRefreshing(false);
     }
@@ -293,7 +302,7 @@ export default function Dashboard({ username }: { username: string }) {
         </CenteredState>
       );
     }
-    // Every status failed (e.g. server down) â†’ one error instead of three
+    // Every status failed (e.g. server down) → one error instead of three
     if (failed.length === STATUSES.length) {
       return (
         <CenteredState>
@@ -311,7 +320,7 @@ export default function Dashboard({ username }: { username: string }) {
       return (
         <Card variant="borderless" className="shadow-sm">
           <CenteredState>
-            <Empty description="No readings yet â€” register a device with the + button and they'll show up here" />
+            <Empty description="No readings yet — register a device with the + button and they'll show up here" />
           </CenteredState>
         </Card>
       );
@@ -326,6 +335,7 @@ export default function Dashboard({ username }: { username: string }) {
             data={sections[s]}
             paging={paging[s]}
             onPagingChange={(p) => setPaging((prev) => ({ ...prev, [s]: p }))}
+            refreshing={isRefreshing}
           />
         ))}
       </div>
@@ -357,10 +367,10 @@ export default function Dashboard({ username }: { username: string }) {
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <Typography.Title level={2} style={{ margin: 0 }}>
-              Hi, {username} ðŸ‘‹
+              Hi, {username} 👋
             </Typography.Title>
             <Typography.Text type="secondary">
-              Here&apos;s how your gas cylinders are doing Â·{' '}
+              Here&apos;s how your gas cylinders are doing ·{' '}
               {isLive ? <Badge status="processing" color="#10b981" text="Live" /> : <Badge status="default" text="Offline" />}
             </Typography.Text>
           </div>

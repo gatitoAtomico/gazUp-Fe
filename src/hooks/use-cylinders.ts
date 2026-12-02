@@ -9,7 +9,10 @@ import agent, {
   type ReadingEvent,
 } from "@/utils/agent";
 import { getJwt } from "@/utils/session";
-import type { LevelStatus } from "@/utils/cylinder";
+import { STATUSES, type LevelStatus } from "@/utils/cylinder";
+
+const isStatus = (value: unknown): value is LevelStatus =>
+  STATUSES.includes(value as LevelStatus);
 
 // Page sizes the user can pick (the backend allows a limit of 1–50); the first is the default
 export const PAGE_SIZES = [5, 10, 50];
@@ -124,13 +127,22 @@ export function useLiveReadings() {
     // Readings arriving within REFETCH_DELAY are grouped into one refetch
     // (SWR's mutate doesn't dedupe, it always starts a new request).
     const pending = new Set<LevelStatus>();
+    let refetchAll = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    socket.on("reading", (event: ReadingEvent) => {
-      pending.add(event.status);
-      if (event.previousStatus) pending.add(event.previousStatus);
+    socket.on("reading", (event: Partial<ReadingEvent>) => {
+      // The backend currently sends just the reading, without status/previousStatus
+      // (gazUP-BE device.controller.ts receiveReading) → we can't tell which sections
+      // changed, so refetch all of them.
+      if (isStatus(event.status)) {
+        pending.add(event.status);
+        if (isStatus(event.previousStatus)) pending.add(event.previousStatus);
+      } else {
+        refetchAll = true;
+      }
       timer ??= setTimeout(() => {
-        refreshReadings([...pending]);
+        refreshReadings(refetchAll ? undefined : [...pending]);
         pending.clear();
+        refetchAll = false;
         timer = undefined;
       }, REFETCH_DELAY);
     });
