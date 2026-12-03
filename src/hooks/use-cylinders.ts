@@ -84,7 +84,12 @@ export function useReadings(status: LevelStatus, page: number, limit: number) {
     cylinders,
     total: data?.total ?? 0, // all devices in this status, across all pages
     error: error as Error | undefined,
-    isLoading: isLoading || (!data && !error), // also true during server render
+    // Nothing to show yet: the very first load (also true during server render).
+    // Not true when changing page — then `data` is still the previous page (keepPreviousData).
+    isLoading: !data && !error,
+    // Changing page: SWR's isLoading means "this page isn't cached yet", while the previous
+    // page is still on screen → only this section shows a small spinner.
+    isPageLoading: isLoading && !!data,
     retry: () => mutate(),
   };
 }

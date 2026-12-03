@@ -168,7 +168,7 @@ function StatusSection({
   refreshing: boolean; // the refresh button was pressed
 }) {
   const meta = STATUS_META[status];
-  const { cylinders, total, error, isLoading, retry } = data;
+  const { cylinders, total, error, isLoading, isPageLoading, retry } = data;
 
   const pagination = {
     current: paging.page,
@@ -241,8 +241,8 @@ function StatusSection({
         </span>
       }
     >
-      {/* Only for the refresh button — socket updates refetch quietly in the background */}
-      <Spin spinning={refreshing} description="Refreshing…">
+      {/* Refresh button, or this section changing page — socket updates refetch quietly */}
+      <Spin spinning={refreshing || isPageLoading} description={refreshing ? 'Refreshing…' : undefined}>
         {body()}
       </Spin>
     </Card>
